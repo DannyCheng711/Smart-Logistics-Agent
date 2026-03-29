@@ -9,8 +9,14 @@ __pycache__/
 *.joblib
 *.npy
 *.npz
-*/gis_data
+*.csv
+*.ods
+*.xlsx
+/docs
+/gis_data
+main/data_gis
+main/OFile*
 
 # log 
 *.log
-.DS_Store (如果你用 Mac)
+.DS_Store

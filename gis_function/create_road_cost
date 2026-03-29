@@ -1,0 +1,13 @@
+create table gis_osm_car_roads (like gis_osm_roads_free_1);
+insert into gis_osm_car_roads select * from gis_osm_roads_free_1 where (
+	code >= 5110 and code < 5120) or (code >= 5130 and code < 5140);
+    
+alter table gis_osm_car_roads add column road_time_cost double precision;
+alter table gis_osm_car_roads add column reverse_road_time_cost double precision;
+alter table gis_osm_car_roads add column maxspeed_init double precision;
+update gis_osm_car_roads set maxspeed_init = maxspeed; 
+update gis_osm_car_roads set maxspeed = 40 where maxspeed = 0; 
+update gis_osm_car_roads set road_time_cost = road_cost/maxspeed * 60 where road_cost > 0;
+update gis_osm_car_roads set reverse_road_time_cost = reverse_road_cost/maxspeed * 60  where reverse_road_cost > 0;
+update gis_osm_car_roads set road_time_cost = -1  where road_cost < 0;
+update gis_osm_car_roads set reverse_road_time_cost = -1  where reverse_road_cost < 0;

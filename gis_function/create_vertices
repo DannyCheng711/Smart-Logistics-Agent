@@ -1,0 +1,27 @@
+ALTER TABLE gis_osm_roads_free_1
+ADD COLUMN source INTEGER,
+ADD COLUMN target INTEGER,
+ADD COLUMN road_cost DOUBLE PRECISION,
+ADD COLUMN reverse_road_cost DOUBLE PRECISION;
+
+-- unit km 
+UPDATE gis_osm_roads_free_1
+SET road_cost = ST_Length(geom::GEOGRAPHY)/1000, reverse_road_cost = -1
+WHERE oneway = 'F';
+
+UPDATE gis_osm_roads_free_1
+SET reverse_road_cost = ST_Length(geom::GEOGRAPHY)/1000, road_cost = -1
+WHERE oneway = 'T';
+
+UPDATE gis_osm_roads_free_1
+SET road_cost = ST_Length(geom::GEOGRAPHY)/1000, reverse_road_cost = ST_Length(geom::GEOGRAPHY)/1000
+WHERE oneway = 'B';
+
+SELECT pgr_createTopology(
+	'gis_osm_roads_free_1', 
+	0.00001,
+	'geom',
+	'gid',
+	'source',
+	'target'
+); 

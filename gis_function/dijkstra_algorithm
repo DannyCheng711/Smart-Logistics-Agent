@@ -1,0 +1,116 @@
+/*
+（1）找距離起點最近道路
+（2）找距離迄點最近道路
+（3）計算兩條路起迄點組合的最短路徑
+（4）處理起點與迄點到最近道路的投影
+*/
+DROP FUNCTION pgr_fromatob(character varying,float,float,float,float);
+CREATE OR REPLACE FUNCTION pgr_fromatob(
+	tbl varchar, st_x float, st_y float, ed_x float, ed_y float,
+	OUT status integer, 
+	OUT st_vid integer, 
+	OUT ed_vid integer, 
+	OUT routing_time_cost float, 
+	OUT routing_dist_cost float,
+	OUT routing_res geometry)
+AS $BODY$
+DECLARE 
+	 v_st_ln geometry;--the nearest road to start point 
+	 v_ed_ln geometry;--the nearest road to end point  
+	 v_st_ln_pt geometry;--start point projection on v_st_line 
+	 v_ed_ln_pt geometry;--end point projection on v_ed_line
+	 v_st_ln_s integer;--v_st_ln source
+	 v_st_ln_t integer;--v_st_ln target
+	 v_ed_ln_s integer;--v_ed_ln source
+	 v_ed_ln_t integer;--v_ed_ln target
+	 v_res geometry; --shortest road result
+     v_res_st float;
+     v_res_ed float;
+     time_res_cost float;
+	 time_final_cost float;
+	 dist_final_cost float;
+	 dist_cost_st float;
+	 dist_cost_ed float;
+	 time_cost_st float;
+	 time_cost_ed float;
+
+BEGIN 
+	-- find the nearest line by st
+	EXECUTE 
+	FORMAT($$
+	SELECT geom, source, target FROM %1$s WHERE ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(%2$s, %3$s),4326), 500)
+			ORDER BY ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(%2$s, %3$s),4326)) limit 1
+	$$, tbl, st_x, st_y)
+	INTO v_st_ln, v_st_ln_s, v_st_ln_t;
+	
+	-- find the nearest line by ed
+	EXECUTE 
+	FORMAT($$
+	SELECT geom, source, target FROM %1$s 
+	WHERE ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint(%2$s, %3$s),4326), 500)
+			ORDER BY ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint(%2$s, %3$s),4326)) limit 1
+	$$, tbl, ed_x, ed_y)
+	INTO v_ed_ln, v_ed_ln_s, v_ed_ln_t;
+	
+	-- if the nearest line is not exised
+	IF (v_st_ln IS null) OR (v_ed_ln IS null) THEN 
+       	routing_time_cost := null;
+		routing_dist_cost := null;
+		routing_res := null;
+		st_vid:= null;
+		ed_vid:= null;
+		status:= 601;
+		RETURN;
+    END IF ; 
+	
+	--Shortest Path, try different source and target combination	
+	EXECUTE 
+	FORMAT($$
+		SELECT t1.start_vid, t1.end_vid, SUM(cost) AS route_cost, ST_Linemerge(ST_Union(t2.geom))FROM pgr_dijkstra(
+		'SELECT id AS id, source AS source, target AS target,
+		road_time_cost AS cost, reverse_road_time_cost AS reverse_cost FROM %1$s',
+		ARRAY[%2$s, %3$s], ARRAY[%4$s, %5$s], true)t1 LEFT JOIN %1$s t2 ON t1.edge=t2.id
+		GROUP BY t1.start_vid, t1.end_vid
+		ORDER BY route_cost LIMIT 1
+	$$, tbl, v_st_ln_s, v_st_ln_t, v_ed_ln_s, v_ed_ln_t)
+	INTO v_res_st, v_res_ed, time_res_cost, v_res;
+	
+	IF (v_res IS null) THEN 
+		routing_time_cost := null;
+		routing_dist_cost := null;
+		routing_res := null;
+		st_vid:= null;
+		ed_vid:= null;
+		status:= 602;
+		RETURN;
+	END IF;
+
+	-- find projection node on the nearest line (start point)
+	SELECT ST_ClosestPoint(v_st_ln, ST_SetSRID(ST_MakePoint(st_x, st_y), 4326))INTO v_st_ln_pt;
+	-- find projection node on the nearest line (end point)
+	SELECT ST_ClosestPoint(v_ed_ln, ST_SetSRID(ST_MakePoint(ed_x, ed_y), 4326))INTO v_ed_ln_pt;
+	
+	-- find projection node and res_ln_st, res_ln_ed distance 
+	SELECT ST_DistanceSphere(v_st_ln_pt, (SELECT the_geom FROM gis_osm_roads_free_1_vertices_pgr WHERE id = v_res_st))/1000 INTO dist_cost_st;
+	SELECT ST_DistanceSphere(v_ed_ln_pt, (SELECT the_geom FROM gis_osm_roads_free_1_vertices_pgr WHERE id = v_res_ed))/1000 INTO dist_cost_ed;
+	time_cost_st = dist_cost_st/(SELECT maxspeed FROM gis_osm_car_roads WHERE geom = v_st_ln)*60;
+	time_cost_ed = dist_cost_ed/(SELECT maxspeed FROM gis_osm_car_roads WHERE geom = v_ed_ln)*60;
+	
+	--time_final_cost = time_cost_st + time_res_cost + time_cost_ed;
+	time_final_cost = time_cost_st + time_res_cost + time_cost_ed;
+	dist_final_cost = dist_cost_st + ST_Length(v_res::GEOGRAPHY)/1000 + dist_cost_ed;
+	routing_time_cost := time_final_cost;
+	routing_dist_cost := dist_final_cost;
+	routing_res := v_res;
+	st_vid:= v_res_st;
+	ed_vid:= v_res_ed;
+	status:= 200;
+END
+$BODY$
+LANGUAGE plpgsql VOLATILE STRICT;
+
+
+--test
+SELECT * FROM pgr_fromatob(
+	'gis_osm_car_roads', 
+	  121.572974 ,25.064656, 121.4644916,25.0177909)
